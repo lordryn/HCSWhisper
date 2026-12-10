@@ -7,7 +7,7 @@
     <RootNamespace>HCSWhisper</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
-    <Version>1.0.0</Version>
+    <Version>1.3.2</Version>
     <Description>GPU-accelerated Whisper speech recognition engine purpose-built for VoiceAttack 2 and HCS Voice Packs (Star Citizen, Elite Dangerous, and more).</Description>
   </PropertyGroup>
 

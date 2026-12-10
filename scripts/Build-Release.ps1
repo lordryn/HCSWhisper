@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.3.1"
+    [string]$Version = "1.3.2"
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -211,5 +211,9 @@ Remove-Item -Recurse -Force $engineStageDir
 
 if (Test-Path $zipOutPath) { Remove-Item -Force $zipOutPath }
 [System.IO.Compression.ZipFile]::CreateFromDirectory($distPluginDir, $zipOutPath, [System.IO.Compression.CompressionLevel]::NoCompression, $true)
+$zipSha256 = (Get-FileHash -Path $zipOutPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$shaOutPath = "$zipOutPath.sha256"
+[System.IO.File]::WriteAllText($shaOutPath, "$zipSha256  HCSWhisper-win-x64.zip`n")
 $zipMb = [Math]::Round((Get-Item $zipOutPath).Length / 1MB, 2)
 Write-Host "Built HCSWhisper v$Version successfully! Release zip: $zipOutPath ($zipMb MB)"
+Write-Host "SHA-256 ($shaOutPath): $zipSha256"

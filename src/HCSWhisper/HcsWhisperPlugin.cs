@@ -182,9 +182,28 @@ namespace HCSWhisper
         {
             Task.Run(async () =>
             {
+                // Request graceful shutdown via VoiceAttack proxy — NEVER call Environment.Exit(0) mid-save!
                 try { _proxy?.Close(); } catch { }
-                await Task.Delay(2000).ConfigureAwait(false);
-                Environment.Exit(0);
+
+                await Task.Delay(2500).ConfigureAwait(false);
+                if (_shutdownCts != null && !_shutdownCts.IsCancellationRequested)
+                {
+                    LogToVaAndUi("HCSWhisper update verified and staged! Please close VoiceAttack 2 normally when ready — the updater will automatically finish and relaunch.", "blue");
+                    if (_form != null && !_form.IsDisposed)
+                    {
+                        try
+                        {
+                            _form.BeginInvoke(new Action(() =>
+                                MessageBox.Show(
+                                    _form,
+                                    "HCSWhisper update is verified and staged!\n\nPlease save any profile changes and close VoiceAttack 2 — the update will apply and relaunch VoiceAttack automatically.",
+                                    "Restart VoiceAttack 2 to Complete Update",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Information)));
+                        }
+                        catch { }
+                    }
+                }
             });
         }
 

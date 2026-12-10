@@ -3,18 +3,19 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Security.Cryptography;
 
 namespace HCSWhisper
 {
     /// <summary>
     /// Pure zero-dependency VoiceAttack 2 v4 Plugin Shim (HCSWhisper.dll).
     /// References ONLY base .NET 8 BCL types so VoiceAttack's startup Assembly.GetTypes() scan
-    /// always succeeds immediately without ReflectionTypeLoadException, then loads HCSWhisper.Core.dll
-    /// and native Vulkan/GGML runtimes from %LOCALAPPDATA%\HCSWhisper\engine.
+    /// always succeeds immediately without ReflectionTypeLoadException, verifies engine.pak SHA-256,
+    /// and loads HCSWhisper.Core.dll + native Vulkan/GGML runtimes from %LOCALAPPDATA%\HCSWhisper\engine.
     /// </summary>
     public class HcsWhisperPlugin
     {
-        private const string BundleVersion = "1.3.1";
+        private const string BundleVersion = "1.3.2";
         private static readonly object InitLock = new object();
         private static Type _coreRuntimeType;
         private static MethodInfo _invokeMethod;
@@ -24,7 +25,7 @@ namespace HCSWhisper
         public static string VA_DisplayName() => "HCSWhisper AI Speech Engine";
 
         public static string VA_DisplayInfo() =>
-            "HCSWhisper v1.3.1 — GPU-accelerated Whisper speech engine for HCS Voice Packs (Star Citizen, Elite Dangerous & more).";
+            "HCSWhisper v1.3.2 — GPU-accelerated Whisper speech engine for HCS Voice Packs (Star Citizen, Elite Dangerous & more).";
 
         public static Guid VA_Id() => new Guid("{8E47C9A1-5F2B-4D8E-9A31-7C64E0B51F29}");
 
@@ -112,11 +113,13 @@ namespace HCSWhisper
             }
         }
 
-        private static string ExtractEngineBundle(string pluginDir)
+        public static string ExtractEngineBundle(string pluginDir, string customEngineDir = null)
         {
-            string engineDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "HCSWhisper", "engine");
+            string engineDir = string.IsNullOrWhiteSpace(customEngineDir)
+                ? Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "HCSWhisper", "engine")
+                : customEngineDir;
             Directory.CreateDirectory(engineDir);
 
             string pakPath = Path.Combine(pluginDir, "engine.pak");
@@ -124,7 +127,13 @@ namespace HCSWhisper
 
             if (File.Exists(pakPath))
             {
-                string expectedStamp = $"{BundleVersion}:{new FileInfo(pakPath).Length}";
+                string pakSha256;
+                using (var pakStream = new FileStream(pakPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    pakSha256 = Convert.ToHexString(SHA256.HashData(pakStream)).ToLowerInvariant();
+                }
+
+                string expectedStamp = $"{BundleVersion}:sha256:{pakSha256}";
                 bool current = File.Exists(stampPath) &&
                                string.Equals(File.ReadAllText(stampPath).Trim(), expectedStamp, StringComparison.Ordinal) &&
                                File.Exists(Path.Combine(engineDir, "HCSWhisper.Core.dll")) &&
@@ -134,12 +143,50 @@ namespace HCSWhisper
                 {
                     try { Directory.Delete(engineDir, recursive: true); } catch { }
                     Directory.CreateDirectory(engineDir);
-                    ZipFile.ExtractToDirectory(pakPath, engineDir, overwriteFiles: true);
+                    ExtractZipArchiveSafely(pakPath, engineDir);
                     File.WriteAllText(stampPath, expectedStamp);
                 }
             }
 
             return engineDir;
+        }
+
+        public static void ExtractZipArchiveSafely(string zipPath, string destinationRoot)
+        {
+            string rootFull = Path.GetFullPath(destinationRoot)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+
+            using var archive = ZipFile.OpenRead(zipPath);
+
+            // Pass 1: Pre-validate every entry against Zip-Slip path traversal before touching disk
+            foreach (var entry in archive.Entries)
+            {
+                string destPath = Path.GetFullPath(Path.Combine(rootFull, entry.FullName));
+                if (!destPath.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"Blocked Zip-Slip entry outside destination root: '{entry.FullName}'.");
+                }
+            }
+
+            // Pass 2: Extract validated entries
+            foreach (var entry in archive.Entries)
+            {
+                string destPath = Path.GetFullPath(Path.Combine(rootFull, entry.FullName));
+                if (string.IsNullOrEmpty(entry.Name))
+                {
+                    Directory.CreateDirectory(destPath);
+                    continue;
+                }
+
+                string parentDir = Path.GetDirectoryName(destPath);
+                if (!string.IsNullOrEmpty(parentDir))
+                {
+                    Directory.CreateDirectory(parentDir);
+                }
+
+                entry.ExtractToFile(destPath, overwrite: true);
+            }
         }
     }
 }
